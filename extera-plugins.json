@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "AUYGRAM Virtual Gifts",
+  "description": "Локальный каталог виртуальных подарков для AyuGram / exteraGram.",
+  "author": "loxgan228t45-web",
+  "homepage": "https://github.com/loxgan228t45-web/auygram-virtual-gifts",
+  "plugins": [
+    {
+      "id": "auygram_gifts",
+      "name": "AUYGRAM Virtual Gifts",
+      "description": "Виртуальные подарки, коллекция, крафт, профиль и локальная история. Без Stars и реальной отправки.",
+      "author": "loxgan228t45-web",
+      "version": "1.0.0",
+      "icon": "exteraPlugins/1",
+      "app_version": ">=12.5.1",
+      "sdk_version": ">=1.4.4.3",
+      "category": [
+        "fun",
+        "tools"
+      ],
+      "file": "auygram_gifts.plugin",
+      "sha256": "dd554725ccd815d4faf7cf3aa3b7f0bb8ee585a0c32800b679ea3c2d298df259",
+      "size": 14594,
+      "updated_at": "2026-12-05T00:00:00Z"
+    }
+  ]
+}

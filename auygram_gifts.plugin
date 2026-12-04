@@ -1,0 +1,305 @@
+# -*- coding: utf-8 -*-
+"""AUYGRAM Virtual Gifts — local-only gift collection for AyuGram / exteraGram."""
+
+import json
+import random
+from typing import Any, Dict, List
+
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+from ui.alert import AlertDialogBuilder
+from ui.settings import Header, Input, Text
+from client_utils import get_last_fragment
+
+__id__ = "auygram_gifts"
+__name__ = "AUYGRAM Virtual Gifts"
+__description__ = "Локальная коллекция виртуальных подарков: получение, крафт, профиль и история. Без Stars и реальной отправки."
+__author__ = "AUYGRAM"
+__version__ = "1.0.0"
+__icon__ = "exteraPlugins/1"
+__app_version__ = ">=12.5.1"
+__sdk_version__ = ">=1.4.4.3"
+__category__ = ["fun", "tools"]
+
+DATA_KEY = "auygram_virtual_gifts_data"
+DEFAULT_DATA = {
+    "coins": 100,
+    "fragments": 0,
+    "gifts": [],
+    "equipped": [],
+    "history": [],
+    "next_id": 1,
+}
+
+GIFT_POOL = {
+    "Обычный": ["Бумажный самолётик", "Кофейный стакан", "Маленькая звезда", "Синий кристалл"],
+    "Редкий": ["Неоновое сердце", "Лунный кот", "Золотая роза", "Космический шар"],
+    "Эпический": ["Драконий кристалл", "Корона AUY", "Звёздный феникс", "Аметистовая луна"],
+    "Легендарный": ["AUYGRAM Crown", "Сердце галактики", "Вечная комета"],
+}
+RARITIES = ["Обычный", "Редкий", "Эпический", "Легендарный"]
+RARITY_REWARD = {"Обычный": 2, "Редкий": 5, "Эпический": 12, "Легендарный": 30}
+
+
+class AUYGRAMVirtualGiftsPlugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_menu_item(
+            MenuItemData(
+                menu_type=MenuItemType.MAIN_MENU,
+                text="AUYGRAM Virtual Gifts",
+                on_click=self.open_home,
+                icon="msg_gift",
+                subtext="Твоя локальная коллекция подарков",
+                priority=5,
+            )
+        )
+        self.logger.info("AUYGRAM Virtual Gifts loaded")
+
+    def create_settings(self) -> List[Any]:
+        return [
+            Header(text="AUYGRAM Virtual Gifts"),
+            Input(
+                key="recipient",
+                text="Имя получателя для виртуальной истории",
+                default="Мой друг",
+                subtext="Используется только в локальной записи. Сообщения не отправляются.",
+                icon="msg_contact",
+            ),
+            Text(
+                text="Локальное хранение",
+                subtext="Коллекция и история сохраняются в настройках плагина на устройстве. Никаких Stars, платежей или реальной отправки.",
+                icon="msg_info",
+            ),
+        ]
+
+    def _load_data(self) -> Dict[str, Any]:
+        raw = self.get_setting(DATA_KEY, "")
+        if raw:
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    merged = dict(DEFAULT_DATA)
+                    merged.update(data)
+                    return merged
+            except Exception:
+                self.logger.exception("Could not parse saved AUYGRAM data")
+        return dict(DEFAULT_DATA)
+
+    def _save_data(self, data: Dict[str, Any]) -> None:
+        self.set_setting(DATA_KEY, json.dumps(data, ensure_ascii=False))
+
+    def _show(self, title: str, message: str, buttons=None) -> None:
+        fragment = get_last_fragment()
+        if not fragment:
+            self.logger.warning("No active fragment to show AUYGRAM dialog")
+            return
+        activity = fragment.getParentActivity()
+        if not activity:
+            self.logger.warning("No activity to show AUYGRAM dialog")
+            return
+        builder = AlertDialogBuilder(activity)
+        builder.set_title(title)
+        builder.set_message(message)
+        builder.set_positive_button("Закрыть", lambda b, w: b.dismiss())
+        if buttons:
+            buttons(builder)
+        builder.show()
+
+    def _menu(self, title: str, items: List[str], callback) -> None:
+        fragment = get_last_fragment()
+        if not fragment:
+            return
+        activity = fragment.getParentActivity()
+        if not activity:
+            return
+        builder = AlertDialogBuilder(activity)
+        builder.set_title(title)
+        builder.set_items(items, lambda b, which: (b.dismiss(), callback(which)))
+        builder.set_negative_button("Назад", lambda b, w: b.dismiss())
+        builder.show()
+
+    def open_home(self, context: Dict[str, Any]):
+        data = self._load_data()
+        message = (
+            "🎁 AUYGRAM VIRTUAL GIFTS\n\n"
+            f"🪙 Монеты: {data['coins']}\n"
+            f"💎 Осколки: {data['fragments']}\n"
+            f"🎁 Подарков в коллекции: {len(data['gifts'])}\n"
+            f"✨ Надето в профиль: {len(data['equipped'])}/6\n\n"
+            "Все действия виртуальные и остаются только на этом устройстве."
+        )
+        self._menu(
+            message,
+            [
+                "🎲 Получить случайный подарок — 10 монет",
+                "🎒 Моя коллекция",
+                "🛠 Крафт двух одинаковых",
+                "💎 Обменять осколки на монеты",
+                "👤 Мой виртуальный профиль",
+                "📨 Виртуально отправить подарок",
+                "📜 История",
+                "ℹ️ О проекте",
+            ],
+            self._home_action,
+        )
+
+    def _home_action(self, index: int):
+        actions = [
+            self.get_random_gift,
+            self.show_collection,
+            self.craft_menu,
+            self.exchange_fragments,
+            self.show_profile,
+            self.virtual_send_menu,
+            self.show_history,
+            self.about,
+        ]
+        if 0 <= index < len(actions):
+            actions[index]()
+
+    def get_random_gift(self):
+        data = self._load_data()
+        if data["coins"] < 10:
+            self._show("Недостаточно монет", "Нужно 10 виртуальных монет. Получай осколки за дубликаты и обменивай их на монеты.")
+            return
+        data["coins"] -= 10
+        rarity = random.choices(RARITIES, weights=[60, 25, 12, 3], k=1)[0]
+        name = random.choice(GIFT_POOL[rarity])
+        gift = {"id": data["next_id"], "name": name, "rarity": rarity}
+        data["next_id"] += 1
+        data["gifts"].append(gift)
+        self._save_data(data)
+        self._show("🎉 Новый подарок!", f"Ты получил: {name}\nРедкость: {rarity}\n\nПотрачено: 10 виртуальных монет.")
+
+    def show_collection(self):
+        data = self._load_data()
+        if not data["gifts"]:
+            self._show("🎒 Коллекция пуста", "Пока подарков нет. Загляни в раздел «Получить случайный подарок».")
+            return
+        lines = []
+        for gift in data["gifts"]:
+            equipped = "  • надет" if gift["id"] in data["equipped"] else ""
+            lines.append(f"#{gift['id']}  {gift['name']} — {gift['rarity']}{equipped}")
+        self._show("🎒 Моя коллекция", "\n".join(lines))
+
+    def craft_menu(self):
+        data = self._load_data()
+        counts = {}
+        for gift in data["gifts"]:
+            if gift["rarity"] != "Легендарный":
+                key = (gift["name"], gift["rarity"])
+                counts[key] = counts.get(key, 0) + 1
+        candidates = [key for key, count in counts.items() if count >= 2]
+        if not candidates:
+            self._show("🛠 Крафт", "Для крафта нужны два одинаковых подарка одной редкости. Легендарные подарки улучшить нельзя.")
+            return
+        labels = [f"{name} ×2 ({rarity})" for name, rarity in candidates]
+        self._menu("🛠 Выбери пару для крафта", labels, lambda i: self._craft_pair(candidates[i]))
+
+    def _craft_pair(self, pair):
+        data = self._load_data()
+        name, rarity = pair
+        matches = [g for g in data["gifts"] if g["name"] == name and g["rarity"] == rarity]
+        if len(matches) < 2:
+            self._show("Крафт", "Эта пара больше недоступна.")
+            return
+        remove_ids = {matches[0]["id"], matches[1]["id"]}
+        data["gifts"] = [g for g in data["gifts"] if g["id"] not in remove_ids]
+        data["equipped"] = [gid for gid in data["equipped"] if gid not in remove_ids]
+        new_rarity = RARITIES[RARITIES.index(rarity) + 1]
+        new_name = random.choice(GIFT_POOL[new_rarity])
+        new_gift = {"id": data["next_id"], "name": new_name, "rarity": new_rarity}
+        data["next_id"] += 1
+        data["gifts"].append(new_gift)
+        data["fragments"] += RARITY_REWARD[rarity]
+        data["history"].append(f"Крафт: {name} ×2 → {new_name} ({new_rarity})")
+        self._save_data(data)
+        self._show("✨ Крафт завершён!", f"Получен подарок: {new_name}\nРедкость: {new_rarity}\nБонус: +{RARITY_REWARD[rarity]} осколков.")
+
+    def exchange_fragments(self):
+        data = self._load_data()
+        if data["fragments"] < 5:
+            self._show("💎 Обмен осколков", "Нужно минимум 5 осколков. За каждые 5 осколков выдаётся 10 монет.")
+            return
+        packs = data["fragments"] // 5
+        spent = packs * 5
+        earned = packs * 10
+        data["fragments"] -= spent
+        data["coins"] += earned
+        self._save_data(data)
+        self._show("Обмен выполнен", f"Потрачено осколков: {spent}\nПолучено монет: {earned}.")
+
+    def show_profile(self):
+        data = self._load_data()
+        equipped = [g for g in data["gifts"] if g["id"] in data["equipped"]]
+        names = "\n".join([f"• {g['name']} ({g['rarity']})" for g in equipped]) or "Пока ничего не надето."
+        self._menu(
+            "👤 Виртуальный профиль\n\n" + names + f"\n\nСлотов: {len(equipped)}/6",
+            ["Надеть подарок", "Снять все подарки"],
+            lambda i: self._profile_action(i),
+        )
+
+    def _profile_action(self, index):
+        if index == 0:
+            self._equip_menu()
+        elif index == 1:
+            data = self._load_data()
+            data["equipped"] = []
+            self._save_data(data)
+            self._show("Профиль", "Все подарки сняты.")
+
+    def _equip_menu(self):
+        data = self._load_data()
+        available = [g for g in data["gifts"] if g["id"] not in data["equipped"]]
+        if not available:
+            self._show("Профиль", "Нет свободных подарков для надевания.")
+            return
+        if len(data["equipped"]) >= 6:
+            self._show("Профиль", "Все 6 слотов заняты. Сначала сними подарки.")
+            return
+        labels = [f"{g['name']} ({g['rarity']})" for g in available]
+        self._menu("Выбери подарок", labels, lambda i: self._equip_gift(available[i]["id"]))
+
+    def _equip_gift(self, gift_id):
+        data = self._load_data()
+        if len(data["equipped"]) < 6 and gift_id not in data["equipped"]:
+            data["equipped"].append(gift_id)
+            self._save_data(data)
+            self._show("Профиль", "Подарок добавлен в виртуальный профиль.")
+
+    def virtual_send_menu(self):
+        data = self._load_data()
+        if not data["gifts"]:
+            self._show("Виртуальная отправка", "В коллекции пока нет подарков.")
+            return
+        labels = [f"{g['name']} ({g['rarity']})" for g in data["gifts"]]
+        self._menu("Выбери подарок для виртуальной отправки", labels, lambda i: self._virtual_send(data["gifts"][i]))
+
+    def _virtual_send(self, gift):
+        data = self._load_data()
+        current = next((g for g in data["gifts"] if g["id"] == gift["id"]), None)
+        if not current:
+            self._show("Отправка", "Подарок не найден.")
+            return
+        data["gifts"] = [g for g in data["gifts"] if g["id"] != gift["id"]]
+        data["equipped"] = [gid for gid in data["equipped"] if gid != gift["id"]]
+        recipient = self.get_setting("recipient", "Мой друг")
+        entry = f"Виртуально отправлен {gift['name']} ({gift['rarity']}) → {recipient}"
+        data["history"].append(entry)
+        self._save_data(data)
+        self._show("📨 Виртуально отправлено", entry + "\n\nРеальное сообщение или подарок в Telegram не отправлялись.")
+
+    def show_history(self):
+        data = self._load_data()
+        entries = data["history"][-20:]
+        if not entries:
+            self._show("📜 История", "История пока пуста.")
+            return
+        self._show("📜 Последние действия", "\n".join("• " + item for item in reversed(entries)))
+
+    def about(self):
+        self._show(
+            "AUYGRAM Virtual Gifts",
+            "Версия 1.0.0\n\nЛокальная игровая система виртуальных подарков внутри AyuGram. "
+            "Не подключается к серверам AUYGRAM/Telegram, не читает переписки, не использует Stars "
+            "и не отправляет реальные подарки. Данные хранятся в настройках плагина на устройстве."
+        )
